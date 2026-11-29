@@ -2338,7 +2338,7 @@ window.__nativeBack=()=>{const d=$$('dialog').find(x=>x.open);if(d){d.close();re
 $('#menuRespaldo').onclick=async()=>{if(!S.dl){toast('Descargar archivos no está disponible aquí');return}
   toast('Preparando respaldo…');
   try{const out={app:'Caja Panda',fecha:new Date().toISOString()};
-    for(const c of ['config','usuarios','productos','movimientos','clientes','cuenta_movs','turnos','ventas'])out[c]=await Store.all(c);
+    for(const c of ['config','usuarios','productos','movimientos','clientes','cuenta_movs','turnos','ventas','salidas','proveedores','precios','guada']){try{out[c]=await Store.all(c)}catch(e){out[c]=[]}}
     await S.dl.save({filename:`respaldo-caja-${dayKey(new Date())}.json`,data:new Blob([JSON.stringify(out)],{type:'application/json'})});toast('Respaldo listo')}
   catch(e){if(!e||e.code!=='declined')toast('No se pudo hacer el respaldo: '+errMsg(e))}};
 
