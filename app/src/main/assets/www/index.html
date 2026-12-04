@@ -554,6 +554,7 @@ body.practica::after{content:'';position:fixed;inset:0;border:5px solid #ffc61a;
       <h2>Inventario</h2>
       <div class="row">
         <button class="btn" id="btnProvs">Proveedores</button>
+        <button class="btn" id="btnCompras" data-need="inv_editar">Compras<span class="pill warn" id="comprasBadge" hidden style="margin-left:6px"></span></button>
         <button class="btn" id="btnCaducados" data-need="inv_editar">Caducados</button>
         <span class="row" data-need="inv_editar" style="gap:inherit">
         <button class="btn" id="btnImport">Importar lista</button>
@@ -895,6 +896,24 @@ body.practica::after{content:'';position:fixed;inset:0;border:5px solid #ffc61a;
   <div class="kv muted" id="pesoCostoRow"><span>Te cuesta</span><span class="num" id="pesoCosto"></span></div>
   <footer><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Agregar a la venta</button></footer>
 </form></dialog>
+
+<dialog id="dlgCompras"><div class="dlg" style="max-width:720px">
+  <header><h2>Compras y recibos</h2><button class="btn ghost" data-close aria-label="Cerrar">✕</button></header>
+  <div class="row" id="coTabs" style="gap:6px;margin-bottom:10px"><button type="button" class="chip" data-t="subir" aria-pressed="true">Subir recibo</button><button type="button" class="chip" data-t="revisar" aria-pressed="false">Por revisar <span id="coRevN"></span></button><button type="button" class="chip" data-t="hist" aria-pressed="false">Historial</button></div>
+  <div id="coSubir" style="display:grid;gap:10px">
+    <p class="muted" style="margin:0">Toma foto del recibo o nota de compra. Se guarda en el NAS y cada noche se lee: al día siguiente aparece aquí la entrada propuesta con cantidades, costos y precios sugeridos para que la revisen y la apliquen.</p>
+    <div class="row" style="gap:8px"><button type="button" class="btn primary" id="coCam" hidden>📷 Tomar foto</button><label class="btn" for="coFile" style="cursor:pointer">Elegir foto</label><input type="file" id="coFile" accept="image/*" hidden></div>
+    <div id="coPrev" class="row" style="gap:8px;flex-wrap:wrap"></div>
+    <div class="form">
+      <div class="field"><label class="label" for="coProv">Proveedor (si lo sabes)</label><select id="coProv"></select></div>
+      <div class="field"><label class="label" for="coTotal">Total del recibo (opcional)</label><input id="coTotal" class="moneyin" type="number" inputmode="decimal" min="0" step="0.5"></div>
+      <div class="field full"><label class="label" for="coNota">Nota (opcional)</label><input id="coNota" maxlength="100" placeholder="Ej. pedido de Coca-Cola del martes"></div>
+    </div>
+  </div>
+  <div id="coRevisar" hidden></div>
+  <div id="coHist" hidden></div>
+  <footer><button type="button" class="btn" data-close>Cerrar</button><button type="button" class="btn primary" id="coSubirBtn">Subir recibo</button></footer>
+</div></dialog>
 
 <dialog id="dlgProvs"><div class="dlg" style="max-width:640px">
   <header><h2>Proveedores</h2><button class="btn ghost" data-close aria-label="Cerrar">✕</button></header>
@@ -1809,6 +1828,73 @@ $('#dupBody').onclick=async e=>{const no=e.target.closest('[data-dupno]'),ok=e.t
     toast('Productos unidos');S.dups=null;setTimeout(()=>{renderDups();renderDupBanner()},400)}
   catch(ex){ok.disabled=false;toast('No se pudo unir: '+errMsg(ex))}};
 /* ---------- Proveedores e historial de precios ---------- */
+/* ---------- Compras: recibos que se leen cada noche y se aplican al revisar ---------- */
+const CO={fotos:[],tab:'subir',recibos:[],busy:false};
+function docFoto(src){return new Promise((res,rej)=>{const im=new Image();im.onload=()=>{let w=im.width,h=im.height;const M=1700;if(Math.max(w,h)>M){const k=M/Math.max(w,h);w=Math.round(w*k);h=Math.round(h*k)}
+  const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(im,0,0,w,h);
+  let q=0.74,d=c.toDataURL('image/jpeg',q);while(d.length>900000&&q>0.35){q-=0.1;d=c.toDataURL('image/jpeg',q)}res(d)};im.onerror=()=>rej(new Error('img'));im.src=src})}
+function coAddFoto(d){if(CO.fotos.length>=4){toast('Máximo 4 fotos por recibo');return}CO.fotos.push(d);coRenderPrev()}
+function coRenderPrev(){$('#coPrev').innerHTML=CO.fotos.map((f,i)=>`<div style="position:relative"><img src="${f}" alt="Página ${i+1}" style="width:92px;height:122px;object-fit:cover;border-radius:10px;border:1px solid var(--line)"><button type="button" class="btn ghost" data-codel="${i}" aria-label="Quitar" style="position:absolute;top:2px;right:2px;padding:2px 8px;background:var(--surface)">✕</button></div>`).join('')||'<span class="muted">Sin fotos todavía.</span>';
+  $('#coSubirBtn').disabled=!CO.fotos.length||CO.busy}
+function coTab(t){CO.tab=t;$$('#coTabs .chip').forEach(c=>c.setAttribute('aria-pressed',String(c.dataset.t===t)));$('#coSubir').hidden=t!=='subir';$('#coRevisar').hidden=t!=='revisar';$('#coHist').hidden=t!=='hist';$('#coSubirBtn').hidden=t!=='subir';if(t!=='subir')coRenderLists()}
+function setRecibos(l){CO.recibos=l.sort((a,b)=>b.ts-a.ts);const n=l.filter(r=>r.estado==='propuesta').length;$('#comprasBadge').hidden=!n;$('#comprasBadge').textContent=n;$('#coRevN').textContent=n?`(${n})`:'';if($('#dlgCompras').open&&CO.tab!=='subir')coRenderLists()}
+$('#btnCompras').onclick=()=>{CO.fotos=[];$('#coNota').value='';$('#coTotal').value='';provOptions('#coProv','');coRenderPrev();coTab(CO.recibos.some(r=>r.estado==='propuesta')?'revisar':'subir');open('#dlgCompras')};
+$('#coTabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b)coTab(b.dataset.t)};
+$('#coPrev').onclick=e=>{const b=e.target.closest('[data-codel]');if(b){CO.fotos.splice(+b.dataset.codel,1);coRenderPrev()}};
+$('#coFile').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;const u=URL.createObjectURL(f);try{coAddFoto(await docFoto(u))}catch(ex){toast('No se pudo leer esa imagen')}finally{URL.revokeObjectURL(u)}};
+window.__nativeDocPhoto=async d=>{try{coAddFoto(await docFoto(d))}catch(e){toast('No se pudo usar la foto')}};
+$('#coSubirBtn').onclick=async()=>{if(!CO.fotos.length||CO.busy)return;CO.busy=true;coRenderPrev();const now=new Date();const id=Store.newId('recibos');
+  try{for(let i=0;i<CO.fotos.length;i++)await Store.set(`recibos_fotos/${id}_${i+1}`,{recibo:id,pagina:i+1,foto:CO.fotos[i],ts:now.getTime(),uid:S.uid});
+    await Store.set('recibos/'+id,{estado:'pendiente',paginas:CO.fotos.length,ts:now.getTime(),dia:dayKey(now),hora:hora(now),uid:S.uid,proveedorId:$('#coProv').value||'',total:r2($('#coTotal').value)||0,nota:$('#coNota').value.trim()});
+    toast('Recibo subido. Se lee esta noche.');CO.fotos=[];$('#coNota').value='';$('#coTotal').value='';coTab('hist')}
+  catch(ex){toast('No se pudo subir: '+errMsg(ex))}finally{CO.busy=false;coRenderPrev()}};
+const EST_RE={pendiente:['Subido, espera el análisis de la noche','mute'],en_nas:['En el NAS, analizándose','mute'],propuesta:['Listo para revisar','warn'],aplicada:['Aplicado','ok'],descartada:['Descartado','mute'],error:['No se pudo leer','bad']};
+function coRenderLists(){
+  if(CO.tab==='hist'){const L=CO.recibos.slice(0,60);
+    $('#coHist').innerHTML=L.length?`<div class="list">${L.map(r=>{const e=EST_RE[r.estado]||[r.estado,'mute'];const pv=r.proveedorId&&S.provById.get(r.proveedorId);const pr=r.propuesta||{};
+      return `<div><span><b>${esc(fechaCorta(r.ts))}</b> · ${esc(nombreDe(r.uid))}${pv?' · '+esc(pv.nombre):pr.proveedor?' · '+esc(pr.proveedor):''}<br><span class="muted" style="font-size:12px">${r.paginas||1} foto${(r.paginas||1)>1?'s':''}${r.nota?' · '+esc(r.nota):''}${r.estado==='error'&&r.error?' · '+esc(r.error):''}</span></span><span style="text-align:right"><span class="pill ${e[1]}">${e[0]}</span>${pr.total?`<br><b class="num">${money(pr.total)}</b>`:r.total?`<br><b class="num">${money(r.total)}</b>`:''}</span></div>`}).join('')}</div>`:'<div class="empty">Todavía no se ha subido ningún recibo.</div>';return}
+  const L=CO.recibos.filter(r=>r.estado==='propuesta');
+  $('#coRevisar').innerHTML=L.length?L.map(r=>coCard(r)).join(''):'<div class="empty">No hay compras por revisar. Las propuestas aparecen aquí al día siguiente de subir el recibo.</div>'}
+function coCard(r){const pr=r.propuesta||{},ls=pr.lineas||[],ed=can('inv_editar'),vc=can('costos');
+  return `<div class="panel" style="margin:0 0 14px;padding:14px;min-width:0" data-rec="${esc(r.id)}">
+    <div class="row spread"><div><b style="font-size:17px">${esc(pr.proveedor||(r.proveedorId&&S.provById.get(r.proveedorId)?.nombre)||'Proveedor sin identificar')}</b><div class="muted" style="font-size:13px">${esc(pr.fecha||fechaCorta(r.ts))} · subido por ${esc(nombreDe(r.uid))}${pr.total?` · total del recibo ${money(pr.total)}`:''}</div></div><button type="button" class="btn" data-cofoto="${esc(r.id)}" data-pags="${r.paginas||1}">Ver foto</button></div>
+    ${pr.resumen?`<p class="muted" style="margin:8px 0 0;font-size:14px">${esc(pr.resumen)}</p>`:''}
+    <div style="display:grid;gap:8px;margin-top:10px">
+    ${ls.map((l,i)=>{const p=l.pid&&S.byId.get(l.pid);const sug=+l.precioSugerido>0&&p&&Math.abs(l.precioSugerido-(+p.precio||0))>0.009;
+      return `<div data-li="${i}" style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface);min-width:0">
+      <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" data-k="ok" ${p?'checked':''} ${p?'':'disabled'} aria-label="Aplicar esta línea" style="margin-top:4px">
+      <span style="min-width:0"><b>${p?esc(p.nombre):'<span style="color:var(--bad)">Sin empatar con el inventario</span>'}</b><span class="muted" style="display:block;font-size:12px;overflow-wrap:anywhere">Recibo: ${esc(l.texto||'')}${l.nota?' · '+esc(l.nota):''}</span></span></label>
+      ${p?'':`<input data-k="buscar" placeholder="Buscar el producto…" style="margin-top:6px;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px"><div data-k="res"></div>`}
+      <div style="display:grid;grid-template-columns:repeat(${vc?3:2},minmax(0,1fr));gap:8px;margin-top:8px">
+        <label style="min-width:0"><span class="label" style="font-size:11px">Cantidad</span><input data-k="cant" value="${r3(l.cant||0)}" inputmode="decimal" style="width:100%;text-align:right;padding:6px 8px;border:1px solid var(--line);border-radius:8px"><span class="muted" style="font-size:11px">hay ${p?(p.granel?fmtKg(+p.stock||0):(+p.stock||0)):'—'}</span></label>
+        ${vc?`<label style="min-width:0"><span class="label" style="font-size:11px">Costo c/u</span><input data-k="costo" value="${r2(l.costoUnit||0)}" inputmode="decimal" style="width:100%;text-align:right;padding:6px 8px;border:1px solid var(--line);border-radius:8px"><span class="muted" style="font-size:11px">${p&&+p.costo>0?'antes '+money(p.costo):'sin costo antes'}</span></label>`:''}
+        <label style="min-width:0"><span class="label" style="font-size:11px">Precio</span><input data-k="precio" value="${r2(sug?l.precioSugerido:(p?+p.precio||0:l.precioSugerido||0))}" inputmode="decimal" style="width:100%;text-align:right;padding:6px 8px;border:1px solid ${sug?'var(--warn)':'var(--line)'};border-radius:8px"><span class="muted" style="font-size:11px">${sug?`hoy ${money(p.precio)}, sugerido`:'sin cambio'}</span></label>
+      </div></div>`}).join('')}
+    </div>
+    <div class="row spread" style="margin-top:10px"><button type="button" class="btn" data-codesc="${esc(r.id)}">Descartar</button>${ed?`<button type="button" class="btn primary" data-coapl="${esc(r.id)}">Aplicar entrada</button>`:''}</div></div>`}
+$('#coRevisar').addEventListener('input',e=>{const i=e.target.closest('input[data-k=buscar]');if(!i)return;const tr=i.closest('[data-li]');const l=search(i.value,5);
+  tr.querySelector('[data-k=res]').innerHTML=l.map(p=>`<button type="button" class="chip" data-copick="${esc(p.id)}" style="margin:3px 3px 0 0">${esc(p.nombre)}</button>`).join('')});
+$('#coRevisar').addEventListener('click',async e=>{
+  const pk=e.target.closest('[data-copick]');if(pk){const card=pk.closest('[data-rec]'),tr=pk.closest('[data-li]');const r=CO.recibos.find(x=>x.id===card.dataset.rec);const l=r.propuesta.lineas[+tr.dataset.li];l.pid=pk.dataset.copick;const p=S.byId.get(l.pid);if(p&&!(+l.precioSugerido>0))l.precioSugerido=+p.precio||0;card.outerHTML=coCard(r);return}
+  const vf=e.target.closest('[data-cofoto]');if(vf){const id=vf.dataset.cofoto,n=+vf.dataset.pags;$('#vtTitle').textContent='Foto del recibo';$('#vtBody').innerHTML='<div class="muted">Cargando…</div>';$('#vtFooter').innerHTML='<button class="btn" data-close>Cerrar</button>';open('#dlgVenta');
+    try{const imgs=[];for(let i=1;i<=n;i++){const d=await Store.db.doc(`recibos_fotos/${id}_${i}`).get();if(d.exists)imgs.push(d.data().foto)}$('#vtBody').innerHTML=imgs.map(f=>`<img src="${f}" alt="Recibo" style="width:100%;border-radius:10px;margin-bottom:8px">`).join('')||'<div class="muted">La foto ya solo está en el NAS.</div>'}catch(ex){$('#vtBody').innerHTML='<div class="muted">No se pudo cargar la foto.</div>'}return}
+  const ds=e.target.closest('[data-codesc]');if(ds){if(!await confirmBox('Descartar recibo','La propuesta no se aplicará al inventario. La foto se queda en el NAS.','Descartar'))return;try{await Store.update('recibos/'+ds.dataset.codesc,{estado:'descartada',revisadoPor:S.uid,revisadoTs:Date.now()});toast('Descartado')}catch(ex){toast(errMsg(ex))}return}
+  const ap=e.target.closest('[data-coapl]');if(!ap)return;const card=ap.closest('[data-rec]');const r=CO.recibos.find(x=>x.id===card.dataset.rec);if(!r)return;
+  const rows=[...card.querySelectorAll('[data-li]')].map(tr=>{const l=r.propuesta.lineas[+tr.dataset.li];const v=k=>{const i=tr.querySelector(`[data-k=${k}]`);return i?parseFloat(String(i.value).replace(',','.')):NaN};
+    return{l,ok:tr.querySelector('[data-k=ok]').checked&&!!l.pid,cant:r3(v('cant')),costo:r2(v('costo')),precio:r2(v('precio'))}}).filter(x=>x.ok&&x.cant>0);
+  if(!rows.length){toast('No hay líneas marcadas para aplicar');return}
+  const cambiosPrecio=rows.filter(x=>{const p=S.byId.get(x.l.pid);return p&&x.precio>0&&Math.abs(x.precio-(+p.precio||0))>0.009}).length;
+  if(!await confirmBox('Aplicar entrada',`Se sumarán ${rows.length} producto${rows.length===1?'':'s'} al inventario${can('costos')?', se actualizarán sus costos':''}${cambiosPrecio?` y cambiará el precio de ${cambiosPrecio}`:''}.`,'Aplicar'))return;
+  ap.disabled=true;const now=Date.now();const fallos=[];
+  for(const x of rows){const p=S.byId.get(x.l.pid);if(!p)continue;const extra={actualizado:now};
+    if(can('costos')&&x.costo>0&&Math.abs(x.costo-(+p.costo||0))>0.009){extra.costo=x.costo;regPrecio(p,x.costo,+p.costo||0,r.proveedorId||p.proveedorId,'Recibo de compra')}
+    if(x.precio>0&&Math.abs(x.precio-(+p.precio||0))>0.009)extra.precio=x.precio;
+    if(r.proveedorId&&!p.proveedorId)extra.proveedorId=r.proveedorId;
+    try{const res=await Store.incr('productos/'+p.id,'stock',x.cant,extra);logMov({tipo:'entrada',pid:p.id,nombre:p.nombre,cant:x.cant,antes:res?res.antes:+p.stock||0,despues:res?res.despues:r3((+p.stock||0)+x.cant),nota:'Recibo de compra'})}catch(ex){fallos.push(p.nombre)}}
+  try{await Store.update('recibos/'+r.id,{estado:'aplicada',aplicadoPor:S.uid,aplicadoTs:now,aplicado:rows.map(x=>({pid:x.l.pid,cant:x.cant,costo:x.costo,precio:x.precio}))})}catch(ex){}
+  toast(fallos.length?'Aplicado, con fallas en: '+fallos.join(', '):`Entrada aplicada: ${rows.length} productos`)});
+$('#coCam').onclick=()=>{try{CajaNative.photoDoc()}catch(e){toast('No se pudo abrir la cámara')}};
+
 function setProvs(l){S.provs=l.sort((a,b)=>String(a.nombre).localeCompare(String(b.nombre),'es'));S.provById=new Map(l.map(x=>[x.id,x]));renderInv();if($('#dlgProvs').open)renderProvs()}
 function provOptions(sel,val){const el=$(sel);el.innerHTML='<option value="">— Sin proveedor —</option>'+S.provs.map(x=>`<option value="${esc(x.id)}">${esc(x.nombre)}</option>`).join('');el.value=S.provById.has(val)?val:''}
 function regPrecio(p,costo,antes,provId,origen){costo=r2(costo);if(!(costo>0)||costo===r2(antes)||!can('costos'))return;
@@ -2235,6 +2321,7 @@ function startData(){
   if(S.started)return;S.started=true;
   Store.watch('productos',{},setProductos,e=>banner('No se pudo leer el inventario: '+errMsg(e),'bad'));
   if(can('inventario'))Store.watch('proveedores',{},setProvs,()=>{});
+  if(can('inv_editar'))Store.watch('recibos',{},setRecibos,()=>{});
   Store.watchDoc('config/negocio',d=>{if(d){S.cfg={...S.cfg,...d};renderCfg();renderInv()}});
   Store.watch('movimientos',{orderBy:['ts','desc'],limit:40},l=>{S.movs=l;renderMovs()});
   if(can('fiado')){Store.watch('clientes',{},setClientes);Store.watch('cuenta_movs',{},setCmovs)}
@@ -2347,6 +2434,7 @@ if(NATIVE){
   try{$('#menuUpdate').textContent=`Buscar actualizaciones (v${CajaNative.version()})`}catch(e){}
   $$('[data-nscan]').forEach(b=>{b.hidden=false;b.onclick=()=>CajaNative.scan()});
   if(CajaNative.photo){$('#pFotoCam').hidden=false;$('#pFotoCam').onclick=()=>CajaNative.photo()}
+  try{if(CajaNative.photoDoc)$('#coCam').hidden=false}catch(e){}
   $('#btnScanFocus').onclick=()=>CajaNative.scan();
   document.querySelector('label[for="photoScan"]').addEventListener('click',e=>{e.preventDefault();CajaNative.scan()});
   const si=$('#scanInput');si.inputMode='none';

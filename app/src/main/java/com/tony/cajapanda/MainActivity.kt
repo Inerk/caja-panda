@@ -6,6 +6,9 @@ import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -57,6 +60,36 @@ class MainActivity : ComponentActivity() {
             bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
             val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
             js("window.__nativePhoto&&window.__nativePhoto('data:image/jpeg;base64,$b64')")
+        }
+    }
+
+    // Foto de documento (recibos) a buena resolución
+    private var docFile: File? = null
+    private val takeDoc = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = docFile
+        if (!ok || f == null || !f.exists()) return@registerForActivityResult
+        thread {
+            try {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(f.path, opts)
+                var sample = 1
+                while (maxOf(opts.outWidth, opts.outHeight) / (sample * 2) >= 1800) sample *= 2
+                var bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@thread
+                val rot = when (ExifInterface(f.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+                if (rot != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
+                val out = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                f.delete()
+                main.post { js("window.__nativeDocPhoto&&window.__nativeDocPhoto('data:image/jpeg;base64,$b64')") }
+            } catch (e: Exception) {
+                toast("No se pudo leer la foto")
+            }
         }
     }
 
@@ -218,6 +251,20 @@ class MainActivity : ComponentActivity() {
             main.post {
                 try {
                     takePhoto.launch(null)
+                } catch (e: Exception) {
+                    toast("No se pudo abrir la cámara")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun photoDoc() {
+            main.post {
+                try {
+                    val dir = File(cacheDir, "recibos").apply { mkdirs() }
+                    val f = File(dir, "recibo_${System.currentTimeMillis()}.jpg")
+                    docFile = f
+                    takeDoc.launch(FileProvider.getUriForFile(this@MainActivity, "$packageName.files", f))
                 } catch (e: Exception) {
                     toast("No se pudo abrir la cámara")
                 }

@@ -71,6 +71,17 @@ service cloud.firestore {
       allow create: if activo() && soyYo('uid') && (request.resource.data.tipo != 'ajuste' || esDueno());
     }
 
+    // Recibos de compra: los sube inventario; la tarea de cada noche (cuenta de servicio) escribe la propuesta
+    match /recibos/{id} {
+      allow read: if esAlmacen();
+      allow create: if esAlmacen() && soyYo('uid');
+      allow update: if esAlmacen();
+    }
+    match /recibos_fotos/{id} {
+      allow read: if esAlmacen();
+      allow create: if esAlmacen() && soyYo('uid');
+    }
+
     match /movimientos/{id} {
       allow read: if activo();
       allow create: if activo();
