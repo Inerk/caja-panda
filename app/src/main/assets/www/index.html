@@ -177,6 +177,8 @@ select.inline{padding:7px 10px;border:1px solid var(--line);border-radius:10px;b
 dialog{border:1px solid var(--line2);border-radius:24px;padding:0;background:var(--card);color:var(--fg);width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px);box-shadow:0 30px 80px rgba(0,0,0,.6)}
 dialog::backdrop{background:rgba(5,6,15,.7);backdrop-filter:blur(3px)}
 .dlg{display:grid;gap:14px;padding:20px}
+#dlgMon{width:min(820px,calc(100vw - 24px))}
+#dlgMon .dlg>*{min-width:0}
 .dlg header{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .dlg footer{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .pay{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:6px}
@@ -556,6 +558,7 @@ body.practica::after{content:'';position:fixed;inset:0;border:5px solid #ffc61a;
         <button class="btn" id="btnProvs">Proveedores</button>
         <button class="btn" id="btnCompras" data-need="inv_editar">Compras<span class="pill warn" id="comprasBadge" hidden style="margin-left:6px"></span></button>
         <button class="btn" id="btnCaducados" data-need="inv_editar">Caducados</button>
+        <button class="btn" id="btnMon" data-need="inv_editar">Monitoreo de artículos<span class="pill ok" id="monBadge" hidden style="margin-left:6px"></span></button>
         <span class="row" data-need="inv_editar" style="gap:inherit">
         <button class="btn" id="btnImport">Importar lista</button>
         <button class="btn" id="btnEntrada">Entrada de mercancía</button>
@@ -565,6 +568,7 @@ body.practica::after{content:'';position:fixed;inset:0;border:5px solid #ffc61a;
     </div>
     <div class="tiles" id="invTiles"></div>
     <div class="banner warn" id="cadBanner" hidden style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span id="cadTxt" style="flex:1;min-width:180px"></span><button type="button" class="btn" id="btnCadVer">Ver</button><button type="button" class="btn primary" id="btnCadSacar" data-need="inv_editar">Sacar caducados</button></div>
+    <div class="banner ok" id="monBanner" hidden style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span id="monBanTxt" style="flex:1;min-width:180px"></span><button type="button" class="btn" id="btnMonVer">Ver sugerencias</button></div>
     <div class="banner warn" id="dupBanner" hidden style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span id="dupTxt" style="flex:1;min-width:180px"></span><button type="button" class="btn" id="btnDups">Revisar</button></div>
     <div class="toolbar">
       <input type="search" id="invSearch" placeholder="Buscar por nombre o código" aria-label="Buscar producto">
@@ -913,6 +917,19 @@ body.practica::after{content:'';position:fixed;inset:0;border:5px solid #ffc61a;
   <div id="coRevisar" hidden></div>
   <div id="coHist" hidden></div>
   <footer><button type="button" class="btn" data-close>Cerrar</button><button type="button" class="btn primary" id="coSubirBtn">Subir recibo</button></footer>
+</div></dialog>
+
+<dialog id="dlgMon"><div class="dlg" style="max-width:780px">
+  <header><h2>Monitoreo de artículos</h2><button class="btn ghost" data-close aria-label="Cerrar">✕</button></header>
+  <div class="row" id="monTabs" style="gap:6px;margin-bottom:10px;flex-wrap:wrap"><button type="button" class="chip" data-t="sug" aria-pressed="true">Sugerencias <span id="monSugN"></span></button><button type="button" class="chip" data-t="comp" aria-pressed="false">Comparativa</button><button type="button" class="chip" data-t="arts" aria-pressed="false">Artículos <span id="monArtN"></span></button></div>
+  <div id="monSug"></div>
+  <div id="monComp" hidden></div>
+  <div id="monArts" hidden>
+    <p class="muted" style="margin:0 0 10px">Los artículos marcados se revisan cada mañana en Walmart Super y Bodega Aurrera. Lo que convenga comprar para revender aparece en <b>Sugerencias</b> y todos salen en la <b>Comparativa</b>.</p>
+    <div style="position:relative"><input id="monBuscar" type="search" placeholder="Agregar artículo: busca en tu inventario" autocomplete="off" style="width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)"><div id="monRes" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"></div></div>
+    <div class="list" id="monList" style="margin-top:10px"></div>
+  </div>
+  <footer><button type="button" class="btn" data-close>Cerrar</button></footer>
 </div></dialog>
 
 <dialog id="dlgProvs"><div class="dlg" style="max-width:640px">
@@ -1895,6 +1912,77 @@ $('#coRevisar').addEventListener('click',async e=>{
   toast(fallos.length?'Aplicado, con fallas en: '+fallos.join(', '):`Entrada aplicada: ${rows.length} productos`)});
 $('#coCam').onclick=()=>{try{CajaNative.photoDoc()}catch(e){toast('No se pudo abrir la cámara')}};
 
+/* ---------- Monitoreo de artículos: precios de Walmart y Bodega Aurrera que se revisan cada mañana ---------- */
+const MON={tab:'sug',items:[],res:[],fecha:null,edit:null};
+const MON_T={walmart:'Walmart',bodega:'Bodega Aurrera'};
+const monU=porKilo=>porKilo?'/kg':' c/u';
+const monFechaTxt=f=>{if(!f)return'';const d=new Date(f+'T12:00:00');return d.toLocaleDateString('es-MX',{weekday:'long',day:'numeric',month:'long'})};
+function monSel(){return MON.res.find(r=>r.id===MON.fecha)||MON.res[0]||null}
+function setMonItems(l){MON.items=l;const n=l.filter(m=>m.activo).length;$('#monArtN').textContent=l.length?`(${n})`:'';if($('#dlgMon').open&&MON.tab==='arts')monRenderArts()}
+function setMonRes(l){MON.res=l.sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)));if(MON.fecha&&!MON.res.some(r=>r.id===MON.fecha))MON.fecha=null;
+  const u=MON.res[0],hoy=u&&u.fecha===dayKey(new Date())?u:null,n=hoy?(hoy.sugerencias||[]).length:0;
+  $('#monBadge').hidden=!n;$('#monBadge').textContent=n;$('#monSugN').textContent=n?`(${n})`:'';
+  $('#monBanner').hidden=!n||!can('inv_editar');$('#monBanTxt').textContent=n?`💡 Hoy hay ${n} sugerencia${n===1?'':'s'} de compra para revender: ${hoy.sugerencias.slice(0,3).map(s=>s.nombre).join(', ')}${n>3?'…':''}`:'';
+  if($('#dlgMon').open)monRender()}
+function monTab(t){MON.tab=t;$$('#monTabs .chip').forEach(c=>c.setAttribute('aria-pressed',String(c.dataset.t===t)));$('#monSug').hidden=t!=='sug';$('#monComp').hidden=t!=='comp';$('#monArts').hidden=t!=='arts';monRender()}
+function monRender(){if(MON.tab!=='sug')$('#monSug').innerHTML='';if(MON.tab!=='comp')$('#monComp').innerHTML='';
+  if(MON.tab==='sug')monRenderSug();else if(MON.tab==='comp')monRenderComp();else monRenderArts()}
+function monFechaSel(r){return MON.res.length>1?`<select id="monFecha" aria-label="Día de la revisión" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)">${MON.res.map(x=>`<option value="${esc(x.id)}" ${x.id===r.id?'selected':''}>${esc(monFechaTxt(x.fecha))}</option>`).join('')}</select>`:`<b>${esc(monFechaTxt(r.fecha))}</b>`}
+function monCabecera(r){const hoy=dayKey(new Date());
+  return `<div class="row spread" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><span class="muted" style="font-size:13px">Revisión del ${monFechaSel(r)}</span>${r.fecha!==hoy&&r.id===MON.res[0].id?'<span class="pill mute">la de hoy sale en la mañana</span>':''}</div>
+  ${(r.errores||[]).length?`<div class="banner warn" style="margin-bottom:10px">No se pudo revisar todo: ${esc(r.errores.slice(0,3).join(' · '))}</div>`:''}
+  ${r.resumen?`<p class="muted" style="margin:0 0 10px;font-size:14px">${esc(r.resumen)}</p>`:''}`}
+function monRenderSug(){const r=monSel();const el=$('#monSug');
+  if(!r){el.innerHTML=`<div class="empty">Todavía no hay revisiones. ${MON.items.some(m=>m.activo)?'La primera sale mañana temprano.':'Marca artículos en la pestaña <b>Artículos</b> y desde la mañana siguiente aparecen aquí las ofertas que convenga comprar.'}</div>`;return}
+  const L=r.sugerencias||[];
+  el.innerHTML=monCabecera(r)+(L.length?L.map(s=>{const u=monU(s.porKilo);const t=(s.tiendas&&s.tiendas.length?s.tiendas:[s.tienda]).join(' y ');
+    return `<div class="panel" style="margin:0 0 12px;padding:14px;min-width:0">
+      <div class="row spread" style="gap:8px"><b style="font-size:17px;min-width:0">${esc(s.nombre)}</b><span class="pill ok">+${s.gananciaPct}%</span></div>
+      <div class="muted" style="font-size:13px;overflow-wrap:anywhere">${esc(t)} · ${esc(s.articulo)}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px">
+        <div class="tile" style="min-width:0"><div class="label">Te cuesta</div><div class="v num">${money(s.porPieza)}<span class="muted" style="font-size:12px">${u}</span></div><div class="muted" style="font-size:11px">${s.piezas>1?`paquete de ${s.piezas} a ${money(s.precio)}`:money(s.precio)}</div></div>
+        <div class="tile" style="min-width:0"><div class="label">Tú lo vendes</div><div class="v num">${money(s.tuPrecio)}<span class="muted" style="font-size:12px">${u}</span></div></div>
+        <div class="tile" style="min-width:0"><div class="label">Ganas</div><div class="v num" style="color:var(--ok)">${money(s.ganancia)}</div><div class="muted" style="font-size:11px">${s.porKilo?'por kilo':'por pieza'}</div></div>
+      </div>
+      <div class="muted" style="font-size:13px;margin-top:8px">${esc(s.motivo?s.motivo.charAt(0).toUpperCase()+s.motivo.slice(1):'')}${s.otra?` · en ${esc(s.otra.tienda)} sale a ${money(s.otra.porPieza)}${u}`:''}</div>
+      ${s.nota?`<div style="font-size:13px;margin-top:6px">📝 ${esc(s.nota)}</div>`:''}</div>`}).join('')+
+    '<p class="muted" style="font-size:12px;margin:4px 0 0">Compáralo con lo que te cobra el repartidor. Algunas promociones limitan las piezas por cliente.</p>'
+    :`<div class="empty">${r.fecha===dayKey(new Date())?'Hoy no hay ofertas que convenga comprar para revender.':'Ese día no hubo ofertas que convenga comprar.'} Revisa la <b>Comparativa</b> para ver todos los precios.</div>`)+
+  ((r.descartadas||[]).length?`<p class="muted" style="font-size:12px;margin:10px 0 0">Se revisaron y no se sugieren: ${r.descartadas.map(d=>esc(d.nombre)+(d.motivo?` (${esc(d.motivo)})`:'')).join('; ')}.</p>`:'')}
+function monRenderComp(){const r=monSel();const el=$('#monComp');
+  if(!r){el.innerHTML='<div class="empty">Todavía no hay revisiones. La comparativa aparece después de la primera revisión de la mañana.</div>';return}
+  const rows=(r.filas||[]).map(f=>{const p=f.pid&&S.byId.get(f.pid);const tu=+f.tuPrecio||(p?+p.precio||0:0);const ts=['walmart','bodega'].map(k=>f[k]).filter(Boolean);
+    const mejor=ts.length?Math.min(...ts.map(x=>x.porPieza)):null;const pct=mejor?Math.round((tu-mejor)/mejor*100):null;return{f,tu,mejor,pct}});
+  if(!rows.length){el.innerHTML=monCabecera(r)+'<div class="empty">Ese día no se pudo sacar ningún precio.</div>';return}
+  rows.sort((a,b)=>(b.pct??-1e9)-(a.pct??-1e9)||String(a.f.nombre).localeCompare(String(b.f.nombre),'es'));
+  const celda=(x,mejor,pk)=>x?`<td class="r num" title="${esc(x.articulo)}"><b style="${x.porPieza===mejor?'color:var(--ok)':''}">${money(x.porPieza)}</b><span class="muted" style="font-size:11px">${pk?'/kg':''}</span>${x.piezas>1||x.antes?`<div class="muted" style="font-size:11px">${x.piezas>1?`${x.piezas} por ${money(x.precio)}`:''}${x.antes?` antes ${money(x.antes)}`:''}</div>`:''}</td>`:'<td class="r muted">—</td>';
+  el.innerHTML=monCabecera(r)+`<div class="tbl"><table><thead><tr><th>Artículo</th><th class="r">Tu precio</th><th class="r">Walmart</th><th class="r">Bodega Aurrera</th><th class="r">Ganancia</th></tr></thead><tbody>
+    ${rows.map(({f,tu,mejor,pct})=>`<tr><td><b>${esc(f.nombre)}</b>${(r.sugerencias||[]).some(s=>s.nombre===f.nombre)?' <span class="pill ok">sugerido</span>':''}</td><td class="r num">${tu?money(tu):'—'}${f.porKilo?'<span class="muted" style="font-size:11px">/kg</span>':''}</td>${celda(f.walmart,mejor,f.porKilo)}${celda(f.bodega,mejor,f.porKilo)}<td class="r num">${pct==null?'<span class="muted" style="font-size:12px">no se encontró</span>':`<b style="color:${pct<0?'var(--bad)':pct>=40?'var(--ok)':'inherit'}">${pct>0?'+':''}${pct}%</b>`}</td></tr>`).join('')}
+  </tbody></table></div><p class="muted" style="font-size:12px;margin:8px 0 0">Precio por pieza (por kilo en los de granel), comprando el paquete más conveniente en línea. La ganancia es contra tu precio de venta. En verde la tienda más barata.</p>`}
+function monRenderArts(){const L=MON.items.slice().sort((a,b)=>(b.activo?1:0)-(a.activo?1:0)||String(a.nombre).localeCompare(String(b.nombre),'es'));
+  $('#monList').innerHTML=L.length?L.map(m=>{const p=S.byId.get(m.pid||m.id);const nom=p?p.nombre:m.nombre;const ed=MON.edit===m.id;
+    return `<div style="display:block"><div class="row spread" style="gap:8px;flex-wrap:nowrap"><label style="display:flex;gap:10px;align-items:flex-start;min-width:0;flex:1;cursor:pointer"><input type="checkbox" data-mact="${esc(m.id)}" ${m.activo?'checked':''} aria-label="Revisar cada mañana" style="margin-top:4px">
+      <span style="min-width:0"><b>${esc(nom)}</b>${p?'':' <span class="pill bad">ya no está en el inventario</span>'}<br><span class="muted" style="font-size:12px;overflow-wrap:anywhere">${p?`Tu precio ${money(p.precio)}${p.granel?'/kg':''} · `:''}se busca como “${esc(m.q||nom)}”</span></span></label>
+      <span class="row" style="gap:4px;flex-wrap:nowrap"><button type="button" class="btn ghost" data-mq="${esc(m.id)}" style="padding:6px 10px">${ed?'Cancelar':'Búsqueda'}</button><button type="button" class="btn ghost" data-mdel="${esc(m.id)}" aria-label="Quitar de monitoreo" style="padding:6px 10px">✕</button></span></div>
+      ${ed?`<div class="row" style="gap:6px;margin-top:8px;flex-wrap:nowrap"><input data-mqin="${esc(m.id)}" value="${esc(m.q||nom)}" aria-label="Cómo se busca en las tiendas" style="flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px"><button type="button" class="btn primary" data-mqok="${esc(m.id)}">Guardar</button></div><div class="muted" style="font-size:11px;margin-top:4px">Escríbelo como aparece en la tienda, con marca y tamaño. Ej. “agua ciel 1 l”, “atun dolores en agua 140 g”.</div>`:''}</div>`}).join('')
+    :'<div class="empty">Todavía no hay artículos en monitoreo. Búscalos arriba para agregarlos.</div>'}
+$('#btnMon').onclick=()=>{MON.edit=null;$('#monBuscar').value='';$('#monRes').innerHTML='';monTab(MON.items.length?'sug':'arts');open('#dlgMon')};
+$('#btnMonVer').onclick=()=>{MON.fecha=null;monTab('sug');open('#dlgMon')};
+$('#monTabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b)monTab(b.dataset.t)};
+$('#dlgMon').addEventListener('change',e=>{if(e.target.id==='monFecha'){MON.fecha=e.target.value;monRender()}});
+$('#monBuscar').addEventListener('input',e=>{const ya=new Set(MON.items.map(m=>m.pid||m.id));const l=search(e.target.value,10).filter(p=>!ya.has(p.id));
+  $('#monRes').innerHTML=e.target.value.trim()?(l.length?l.map(p=>`<button type="button" class="chip" data-madd="${esc(p.id)}">+ ${esc(p.nombre)}</button>`).join(''):'<span class="muted" style="font-size:13px">No hay productos con ese nombre (o ya están en la lista).</span>'):''});
+$('#monRes').onclick=async e=>{const b=e.target.closest('[data-madd]');if(!b)return;const p=S.byId.get(b.dataset.madd);if(!p)return;
+  if(!(+p.precio>0)){toast('Ponle precio de venta primero para poder comparar');return}
+  b.disabled=true;try{await Store.set('monitoreo/'+p.id,{pid:p.id,nombre:p.nombre,activo:true,q:norm(p.nombre).replace(/\s+/g,' ').trim(),ts:Date.now(),uid:S.uid});toast('Agregado: se revisa desde mañana');b.remove();$('#monBuscar').value='';$('#monRes').innerHTML=''}catch(ex){b.disabled=false;toast(errMsg(ex))}};
+$('#monList').addEventListener('change',async e=>{const c=e.target.closest('[data-mact]');if(!c)return;try{await Store.update('monitoreo/'+c.dataset.mact,{activo:c.checked,ts:Date.now(),uid:S.uid})}catch(ex){c.checked=!c.checked;toast(errMsg(ex))}});
+$('#monList').addEventListener('click',async e=>{
+  const q=e.target.closest('[data-mq]');if(q){MON.edit=MON.edit===q.dataset.mq?null:q.dataset.mq;monRenderArts();const i=MON.edit&&$('#monList [data-mqin]');if(i)i.focus();return}
+  const ok=e.target.closest('[data-mqok]');if(ok){const id=ok.dataset.mqok;const v=$('#monList [data-mqin]').value.trim();if(!v){toast('Escribe cómo buscarlo');return}
+    try{await Store.update('monitoreo/'+id,{q:v,todos:[],no:[],ts:Date.now(),uid:S.uid});MON.edit=null;monRenderArts();toast('Búsqueda guardada')}catch(ex){toast(errMsg(ex))}return}
+  const d=e.target.closest('[data-mdel]');if(d){const m=MON.items.find(x=>x.id===d.dataset.mdel);if(!await confirmBox('Quitar de monitoreo',`${m?m.nombre:'Este artículo'} ya no se revisará en las tiendas. Puedes agregarlo otra vez cuando quieras.`,'Quitar'))return;
+    try{await Store.del('monitoreo/'+d.dataset.mdel);toast('Quitado')}catch(ex){toast(errMsg(ex))}}});
+
 function setProvs(l){S.provs=l.sort((a,b)=>String(a.nombre).localeCompare(String(b.nombre),'es'));S.provById=new Map(l.map(x=>[x.id,x]));renderInv();if($('#dlgProvs').open)renderProvs()}
 function provOptions(sel,val){const el=$(sel);el.innerHTML='<option value="">— Sin proveedor —</option>'+S.provs.map(x=>`<option value="${esc(x.id)}">${esc(x.nombre)}</option>`).join('');el.value=S.provById.has(val)?val:''}
 function regPrecio(p,costo,antes,provId,origen){costo=r2(costo);if(!(costo>0)||costo===r2(antes)||!can('costos'))return;
@@ -2322,6 +2410,7 @@ function startData(){
   Store.watch('productos',{},setProductos,e=>banner('No se pudo leer el inventario: '+errMsg(e),'bad'));
   if(can('inventario'))Store.watch('proveedores',{},setProvs,()=>{});
   if(can('inv_editar'))Store.watch('recibos',{},setRecibos,()=>{});
+  if(can('inv_editar')){Store.watch('monitoreo',{},setMonItems,()=>{});Store.watch('monitoreo_res',{orderBy:['fecha','desc'],limit:10},setMonRes,()=>{})}
   Store.watchDoc('config/negocio',d=>{if(d){S.cfg={...S.cfg,...d};renderCfg();renderInv()}});
   Store.watch('movimientos',{orderBy:['ts','desc'],limit:40},l=>{S.movs=l;renderMovs()});
   if(can('fiado')){Store.watch('clientes',{},setClientes);Store.watch('cuenta_movs',{},setCmovs)}

@@ -82,6 +82,14 @@ service cloud.firestore {
       allow create: if esAlmacen() && soyYo('uid');
     }
 
+    // Monitoreo de artículos: inventario marca qué revisar; la tarea de cada mañana (cuenta de servicio) escribe los resultados
+    match /monitoreo/{id} {
+      allow read, create, update, delete: if esAlmacen();
+    }
+    match /monitoreo_res/{id} {
+      allow read: if esAlmacen();
+    }
+
     match /movimientos/{id} {
       allow read: if activo();
       allow create: if activo();
