@@ -152,6 +152,8 @@ def planear(rid, lec):
         suma = r2(sum(float(l.get("importe") or 0) for l in L))
         desc = float(t.get("descuento") or 0)
         tot = float(t.get("total") or 0)
+        if desc and tot and abs(suma - tot) <= max(2, tot * .01):
+            desc = 0  # los importes ya traían el descuento
         prov = t.get("proveedor") or "Proveedor"
         if t.get("cortado"):
             avisos.append(f"{prov}: la foto no trae el final del ticket. Falta una foto de la parte de abajo, donde sale el total.")
