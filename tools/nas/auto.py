@@ -164,24 +164,25 @@ def planear(rid, lec):
             avisos.append(f"{prov}: el ticket es del {t.get('fecha')}, de hace más de una semana. Se deja para revisar por si ya se había cargado.")
         # recibos anteriores del mismo ticket
         mismos, firmas = [], set()
+        fr = [f"{dig(l.get('codigo'))[-6:] or norm(l.get('texto'))}|{float(l.get('cant') or 0):g}|{float(l.get('importe') or 0):.2f}" for l in L]
         for r in recibos:
             if r["id"] == rid:
                 continue
             for x in r.get("ticketsLeidos") or []:
                 igual_folio = folio and x.get("folio") == folio
                 igual_total = tot and abs(float(x.get("total") or 0) - tot) < .5 and x.get("fecha") == t.get("fecha")
-                if igual_folio or igual_total:
+                # pedazo del mismo ticket sin folio a la vista: se reconoce porque comparte renglones
+                sin_folio = (not folio or not x.get("folio")) and abs((rec.get("ts") or 0) - (r.get("ts") or 0)) < 5 * 864e5 \
+                    and len(set(fr) & set(x.get("firmas") or [])) >= 2
+                if igual_folio or igual_total or sin_folio:
                     mismos.append(r["id"]); firmas |= set(x.get("firmas") or [])
             pr = r.get("propuesta") or {}
             if not r.get("ticketsLeidos") and tot and pr.get("fecha") == t.get("fecha") and abs(float(pr.get("total") or 0) - tot) < .5:
                 mismos.append(r["id"]); firmas.add("*")
-        fr = []
-        for l in L:
+        for l, firma in zip(L, fr):
             tc, pz = float(l.get("cant") or 0), l.get("piezas", 1)
             imp, pu = float(l.get("importe") or 0), float(l.get("precio") or 0)
             cod, txt = dig(l.get("codigo")), str(l.get("texto") or "")
-            firma = f"{cod[-6:] or norm(txt)}|{tc:g}|{imp:.2f}"
-            fr.append(firma)
             x = dict(texto=txt, codigo=cod, ticketCant=tc, nombre=l.get("nombre") or txt, categoria=l.get("categoria") or "", granel=bool(l.get("granel")),
                      nota=l.get("nota") or "", prov=prov, sug=float(l.get("precioSugerido") or 0), pid=None, accion="", porque="")
             plan.append(x)

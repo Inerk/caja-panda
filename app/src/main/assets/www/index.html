@@ -903,9 +903,9 @@ body.practica::after{content:'';position:fixed;inset:0;border:5px solid #ffc61a;
 
 <dialog id="dlgCompras"><div class="dlg" style="max-width:720px">
   <header><h2>Compras y recibos</h2><button class="btn ghost" data-close aria-label="Cerrar">✕</button></header>
-  <div class="row" id="coTabs" style="gap:6px;margin-bottom:10px"><button type="button" class="chip" data-t="subir" aria-pressed="true">Subir recibo</button><button type="button" class="chip" data-t="revisar" aria-pressed="false">Por revisar <span id="coRevN"></span></button><button type="button" class="chip" data-t="hist" aria-pressed="false">Historial</button></div>
+  <div class="row" id="coTabs" style="gap:6px;margin-bottom:10px"><button type="button" class="chip" data-t="subir" aria-pressed="true">Subir recibo</button><button type="button" class="chip" data-t="revisar" aria-pressed="false">Por aclarar <span id="coRevN"></span></button><button type="button" class="chip" data-t="hist" aria-pressed="false">Historial</button></div>
   <div id="coSubir" style="display:grid;gap:10px">
-    <p class="muted" style="margin:0">Toma foto del recibo o nota de compra. Se guarda en el NAS y cada noche se lee: al día siguiente aparece aquí la entrada propuesta con cantidades, costos y precios sugeridos para que la revisen y la apliquen.</p>
+    <p class="muted" style="margin:0">Toma foto del recibo o nota de compra. Cada noche se lee y <b>se carga solo al inventario</b>: cantidades, costos y productos nuevos. No hay que sumar la mercancía a mano. Solo lo que no se entienda queda en <b>Por aclarar</b>.<br>Si el ticket es largo, toma varias fotos de arriba hacia abajo y que en la última <b>se vea el total</b>.</p>
     <div class="row" style="gap:8px"><button type="button" class="btn primary" id="coCam" hidden>📷 Tomar foto</button><label class="btn" for="coFile" style="cursor:pointer">Elegir foto</label><input type="file" id="coFile" accept="image/*" hidden></div>
     <div id="coPrev" class="row" style="gap:8px;flex-wrap:wrap"></div>
     <div class="form">
@@ -1042,7 +1042,7 @@ const S = {uid:null,isOwner:false,me:null,dl:null,started:false,
 
 const esDuenoYo=()=>!!(S.isOwner||(S.me&&S.me.rol==='dueno'));
 const can = p => !!(S.me && ROLES[S.me.rol] && ROLES[S.me.rol].p.includes(p));
-const nombreDe = uid => (S.usrById.get(uid)||{}).nombre || 'Alguien';
+const nombreDe = uid => uid==='claude-nas'?'Automático':(S.usrById.get(uid)||{}).nombre || 'Alguien';
 
 /* ---------- UI helpers ---------- */
 let toastT;
@@ -1134,6 +1134,7 @@ function handleScan(raw){
   let cant=1;const m=v.match(/^(\d+)\s*[*xX]\s*(.+)$/);if(m){cant=+m[1]||1;v=m[2].trim()}
   const p=S.byCode.get(v);
   if(p){pedir(p,cant,!!m&&!p.granel);clearScan();return}
+  const rec=porCod6(v);if(rec){ligaSolo(rec,v);pedir(rec,cant,!!m&&!rec.granel);clearScan();return}
   const found=search(v);
   if(found.length===1){pedir(found[0],cant,!!m&&!found[0].granel);clearScan();return}
   if(found.length===0){
@@ -1142,6 +1143,9 @@ function handleScan(raw){
     } else toast('No encontré ese producto');
   }
 }
+/* Productos que se dieron de alta solos con el recibo: el ticket trae los últimos 6 números del código; al escanearlos la primera vez se les pone el código completo */
+function porCod6(v){if(!/^\d{8,14}$/.test(v))return null;const L=S.productos.filter(p=>p.cod6&&!String(p.codigo||'').trim()&&v.endsWith(p.cod6));return L.length===1?L[0]:null}
+function ligaSolo(p,v){p.codigo=v;S.byCode.set(v,p);Store.update('productos/'+p.id,{codigo:v,actualizado:Date.now()}).then(()=>toast(`Código guardado en ${p.nombre}`)).catch(()=>{})}
 /* Código desconocido: ligarlo a un producto que ya existe (sin código) en lugar de crear un duplicado */
 const LG={code:'',cant:1,sug:'',seq:0};
 const tok=s=>norm(s).replace(/[^a-z0-9ñ ]/g,' ').split(/\s+/).filter(w=>w.length>=3&&!/^(con|sin|del|las|los|para|de)$/.test(w));
@@ -1850,11 +1854,12 @@ const CO={fotos:[],tab:'subir',recibos:[],busy:false};
 function docFoto(src){return new Promise((res,rej)=>{const im=new Image();im.onload=()=>{let w=im.width,h=im.height;const M=1700;if(Math.max(w,h)>M){const k=M/Math.max(w,h);w=Math.round(w*k);h=Math.round(h*k)}
   const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(im,0,0,w,h);
   let q=0.74,d=c.toDataURL('image/jpeg',q);while(d.length>900000&&q>0.35){q-=0.1;d=c.toDataURL('image/jpeg',q)}res(d)};im.onerror=()=>rej(new Error('img'));im.src=src})}
-function coAddFoto(d){if(CO.fotos.length>=4){toast('Máximo 4 fotos por recibo');return}CO.fotos.push(d);coRenderPrev()}
+function coAddFoto(d){if(CO.fotos.length>=8){toast('Máximo 8 fotos por recibo');return}CO.fotos.push(d);coRenderPrev()}
 function coRenderPrev(){$('#coPrev').innerHTML=CO.fotos.map((f,i)=>`<div style="position:relative"><img src="${f}" alt="Página ${i+1}" style="width:92px;height:122px;object-fit:cover;border-radius:10px;border:1px solid var(--line)"><button type="button" class="btn ghost" data-codel="${i}" aria-label="Quitar" style="position:absolute;top:2px;right:2px;padding:2px 8px;background:var(--surface)">✕</button></div>`).join('')||'<span class="muted">Sin fotos todavía.</span>';
   $('#coSubirBtn').disabled=!CO.fotos.length||CO.busy}
 function coTab(t){CO.tab=t;$$('#coTabs .chip').forEach(c=>c.setAttribute('aria-pressed',String(c.dataset.t===t)));$('#coSubir').hidden=t!=='subir';$('#coRevisar').hidden=t!=='revisar';$('#coHist').hidden=t!=='hist';$('#coSubirBtn').hidden=t!=='subir';if(t!=='subir')coRenderLists()}
-function setRecibos(l){CO.recibos=l.sort((a,b)=>b.ts-a.ts);const n=l.filter(r=>r.estado==='propuesta').length;$('#comprasBadge').hidden=!n;$('#comprasBadge').textContent=n;$('#coRevN').textContent=n?`(${n})`:'';if($('#dlgCompras').open&&CO.tab!=='subir')coRenderLists()}
+function setRecibos(l){const ant=new Map(CO.recibos.map(r=>[r.id,r]));for(const r of l){const o=ant.get(r.id);if(o&&o.estado==='propuesta'&&r.estado==='propuesta'&&o.propuestaTs===r.propuestaTs&&(o.propuesta?.lineas||[]).length===(r.propuesta?.lineas||[]).length)r.propuesta=o.propuesta}
+  CO.recibos=l.sort((a,b)=>b.ts-a.ts);const n=l.filter(r=>r.estado==='propuesta').length;$('#comprasBadge').hidden=!n;$('#comprasBadge').textContent=n;$('#coRevN').textContent=n?`(${n})`:'';if($('#dlgCompras').open&&CO.tab!=='subir')coRenderLists()}
 $('#btnCompras').onclick=()=>{CO.fotos=[];$('#coNota').value='';$('#coTotal').value='';provOptions('#coProv','');coRenderPrev();coTab(CO.recibos.some(r=>r.estado==='propuesta')?'revisar':'subir');open('#dlgCompras')};
 $('#coTabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b)coTab(b.dataset.t)};
 $('#coPrev').onclick=e=>{const b=e.target.closest('[data-codel]');if(b){CO.fotos.splice(+b.dataset.codel,1);coRenderPrev()}};
@@ -1863,53 +1868,79 @@ window.__nativeDocPhoto=async d=>{try{coAddFoto(await docFoto(d))}catch(e){toast
 $('#coSubirBtn').onclick=async()=>{if(!CO.fotos.length||CO.busy)return;CO.busy=true;coRenderPrev();const now=new Date();const id=Store.newId('recibos');
   try{for(let i=0;i<CO.fotos.length;i++)await Store.set(`recibos_fotos/${id}_${i+1}`,{recibo:id,pagina:i+1,foto:CO.fotos[i],ts:now.getTime(),uid:S.uid});
     await Store.set('recibos/'+id,{estado:'pendiente',paginas:CO.fotos.length,ts:now.getTime(),dia:dayKey(now),hora:hora(now),uid:S.uid,proveedorId:$('#coProv').value||'',total:r2($('#coTotal').value)||0,nota:$('#coNota').value.trim()});
-    toast('Recibo subido. Se lee esta noche.');CO.fotos=[];$('#coNota').value='';$('#coTotal').value='';coTab('hist')}
+    toast('Recibo subido. Esta noche se carga solo; no lo sumes a mano.');CO.fotos=[];$('#coNota').value='';$('#coTotal').value='';coTab('hist')}
   catch(ex){toast('No se pudo subir: '+errMsg(ex))}finally{CO.busy=false;coRenderPrev()}};
-const EST_RE={pendiente:['Subido, espera el análisis de la noche','mute'],en_nas:['En el NAS, analizándose','mute'],propuesta:['Listo para revisar','warn'],aplicada:['Aplicado','ok'],descartada:['Descartado','mute'],error:['No se pudo leer','bad']};
+const EST_RE={pendiente:['Subido, se carga esta noche','mute'],en_nas:['Leyéndose','mute'],propuesta:['Falta aclarar','warn'],aplicada:['Cargado','ok'],descartada:['Descartado','mute'],error:['No se pudo leer','bad']};
 function coRenderLists(){
   if(CO.tab==='hist'){const L=CO.recibos.slice(0,60);
     $('#coHist').innerHTML=L.length?`<div class="list">${L.map(r=>{const e=EST_RE[r.estado]||[r.estado,'mute'];const pv=r.proveedorId&&S.provById.get(r.proveedorId);const pr=r.propuesta||{};
-      return `<div><span><b>${esc(fechaCorta(r.ts))}</b> · ${esc(nombreDe(r.uid))}${pv?' · '+esc(pv.nombre):pr.proveedor?' · '+esc(pr.proveedor):''}<br><span class="muted" style="font-size:12px">${r.paginas||1} foto${(r.paginas||1)>1?'s':''}${r.nota?' · '+esc(r.nota):''}${r.estado==='error'&&r.error?' · '+esc(r.error):''}</span></span><span style="text-align:right"><span class="pill ${e[1]}">${e[0]}</span>${pr.total?`<br><b class="num">${money(pr.total)}</b>`:r.total?`<br><b class="num">${money(r.total)}</b>`:''}</span></div>`}).join('')}</div>`:'<div class="empty">Todavía no se ha subido ningún recibo.</div>';return}
+      return `<div><span><b>${esc(fechaCorta(r.ts))}</b> · ${esc(nombreDe(r.uid))}${pv?' · '+esc(pv.nombre):pr.proveedor?' · '+esc(pr.proveedor):''}<br><span class="muted" style="font-size:12px">${r.paginas||1} foto${(r.paginas||1)>1?'s':''}${r.nota?' · '+esc(r.nota):''}${(r.estado==='error'||r.estado==='descartada')&&r.error?' · '+esc(r.error):''}${r.auto&&pr.resumen?'<br>'+esc(pr.resumen):''}${(r.altas||[]).length?`<br>Nuevos: ${esc(r.altas.join(', '))}`:''}</span>${(r.avisos||[]).map(a=>`<span style="display:block;font-size:12px;color:var(--warn)">⚠️ ${esc(a)}</span>`).join('')}</span><span style="text-align:right"><span class="pill ${e[1]}">${e[0]}</span>${pr.total?`<br><b class="num">${money(pr.total)}</b>`:r.total?`<br><b class="num">${money(r.total)}</b>`:''}</span></div>`}).join('')}</div>`:'<div class="empty">Todavía no se ha subido ningún recibo.</div>';return}
   const L=CO.recibos.filter(r=>r.estado==='propuesta');
-  $('#coRevisar').innerHTML=L.length?L.map(r=>coCard(r)).join(''):'<div class="empty">No hay compras por revisar. Las propuestas aparecen aquí al día siguiente de subir el recibo.</div>'}
+  $('#coRevisar').innerHTML=L.length?L.map(r=>coCard(r)).join(''):'<div class="empty">No hay nada por aclarar. Los recibos se cargan solos cada noche; aquí solo aparece lo que no se entendió.</div>'}
 function coCard(r){const pr=r.propuesta||{},ls=pr.lineas||[],ed=can('inv_editar'),vc=can('costos');
   return `<div class="panel" style="margin:0 0 14px;padding:14px;min-width:0" data-rec="${esc(r.id)}">
     <div class="row spread"><div><b style="font-size:17px">${esc(pr.proveedor||(r.proveedorId&&S.provById.get(r.proveedorId)?.nombre)||'Proveedor sin identificar')}</b><div class="muted" style="font-size:13px">${esc(pr.fecha||fechaCorta(r.ts))} · subido por ${esc(nombreDe(r.uid))}${pr.total?` · total del recibo ${money(pr.total)}`:''}</div></div><button type="button" class="btn" data-cofoto="${esc(r.id)}" data-pags="${r.paginas||1}">Ver foto</button></div>
     ${pr.resumen?`<p class="muted" style="margin:8px 0 0;font-size:14px">${esc(pr.resumen)}</p>`:''}
+    ${(r.avisos||[]).map(a=>`<p style="margin:6px 0 0;font-size:13px;color:var(--warn)">⚠️ ${esc(a)}</p>`).join('')}
     <div style="display:grid;gap:8px;margin-top:10px">
     ${ls.map((l,i)=>{const p=l.pid&&S.byId.get(l.pid);const sug=+l.precioSugerido>0&&p&&Math.abs(l.precioSugerido-(+p.precio||0))>0.009;
       return `<div data-li="${i}" style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface);min-width:0">
-      <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" data-k="ok" ${p?'checked':''} ${p?'':'disabled'} aria-label="Aplicar esta línea" style="margin-top:4px">
+      <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" data-k="ok" ${p&&l._ok!==false?'checked':''} ${p?'':'disabled'} aria-label="Aplicar esta línea" style="margin-top:4px">
       <span style="min-width:0"><b>${p?esc(p.nombre):'<span style="color:var(--bad)">Sin empatar con el inventario</span>'}</b><span class="muted" style="display:block;font-size:12px;overflow-wrap:anywhere">Recibo: ${esc(l.texto||'')}${l.nota?' · '+esc(l.nota):''}</span></span></label>
-      ${p?'':`<input data-k="buscar" placeholder="Buscar el producto…" style="margin-top:6px;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px"><div data-k="res"></div>`}
+      ${p?'':`<input data-k="buscar" placeholder="Buscar el producto…" style="margin-top:6px;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px"><div data-k="res"></div>${ed?`<div class="row" style="gap:6px;margin-top:6px;flex-wrap:nowrap"><input data-k="nom" value="${esc(l.nombre||'')}" placeholder="…o escribe el nombre si es nuevo" aria-label="Nombre del producto nuevo" style="flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px"><button type="button" class="btn" data-conuevo="${i}">Es nuevo</button></div>`:''}`}
       <div style="display:grid;grid-template-columns:repeat(${vc?3:2},minmax(0,1fr));gap:8px;margin-top:8px">
         <label style="min-width:0"><span class="label" style="font-size:11px">Cantidad</span><input data-k="cant" value="${r3(l.cant||0)}" inputmode="decimal" style="width:100%;text-align:right;padding:6px 8px;border:1px solid var(--line);border-radius:8px"><span class="muted" style="font-size:11px">hay ${p?(p.granel?fmtKg(+p.stock||0):(+p.stock||0)):'—'}</span></label>
         ${vc?`<label style="min-width:0"><span class="label" style="font-size:11px">Costo c/u</span><input data-k="costo" value="${r2(l.costoUnit||0)}" inputmode="decimal" style="width:100%;text-align:right;padding:6px 8px;border:1px solid var(--line);border-radius:8px"><span class="muted" style="font-size:11px">${p&&+p.costo>0?'antes '+money(p.costo):'sin costo antes'}</span></label>`:''}
         <label style="min-width:0"><span class="label" style="font-size:11px">Precio</span><input data-k="precio" value="${r2(sug?l.precioSugerido:(p?+p.precio||0:l.precioSugerido||0))}" inputmode="decimal" style="width:100%;text-align:right;padding:6px 8px;border:1px solid ${sug?'var(--warn)':'var(--line)'};border-radius:8px"><span class="muted" style="font-size:11px">${sug?`hoy ${money(p.precio)}, sugerido`:'sin cambio'}</span></label>
       </div></div>`}).join('')}
     </div>
-    <div class="row spread" style="margin-top:10px"><button type="button" class="btn" data-codesc="${esc(r.id)}">Descartar</button>${ed?`<button type="button" class="btn primary" data-coapl="${esc(r.id)}">Aplicar entrada</button>`:''}</div></div>`}
-$('#coRevisar').addEventListener('input',e=>{const i=e.target.closest('input[data-k=buscar]');if(!i)return;const tr=i.closest('[data-li]');const l=search(i.value,5);
+    <div class="row spread" style="margin-top:10px"><button type="button" class="btn" data-codesc="${esc(r.id)}">Descartar</button>${ed?`<button type="button" class="btn primary" data-coapl="${esc(r.id)}">Cargar lo marcado</button>`:''}</div></div>`}
+/* Guarda en memoria lo que ya escribieron en la tarjeta antes de volver a dibujarla */
+function coLee(card,r){card.querySelectorAll('[data-li]').forEach(tr=>{const l=r.propuesta.lineas[+tr.dataset.li];if(!l)return;const v=k=>{const i=tr.querySelector(`[data-k=${k}]`);return i?parseFloat(String(i.value).replace(',','.')):NaN};
+  if(v('cant')>=0)l.cant=v('cant');if(v('costo')>=0)l.costoUnit=v('costo');if(v('precio')>0)l.precioSugerido=v('precio');const n=tr.querySelector('[data-k=nom]');if(n)l.nombre=n.value.trim();const c=tr.querySelector('[data-k=ok]');if(c&&!c.disabled)l._ok=c.checked})}
+/* Lo que alguien ya sumó a mano desde el día de la compra, para no contarlo dos veces */
+async function coYaContado(r,rows){const d=new Date(r.ts);d.setHours(0,0,0,0);const out=new Map();
+  try{const M=(await Store.db.collection('movimientos').where('ts','>=',d.getTime()).get()).docs.map(x=>x.data());
+    for(const x of rows){const L=M.filter(m=>m.pid===x.l.pid&&+m.cant>0&&!String(m.nota||'').startsWith('Recibo de compra'));
+      const alta=L.filter(m=>m.tipo==='alta').reduce((a,m)=>a+ +m.cant,0),aj=L.filter(m=>m.tipo==='ajuste'||m.tipo==='entrada').reduce((a,m)=>a+ +m.cant,0);
+      const ya=alta>0?Math.min(x.cant,alta+aj):aj>=x.cant?x.cant:0;if(ya>0)out.set(x.l.pid,r3(ya))}}catch(e){}
+  return out}
+$('#coRevisar').addEventListener('input',e=>{
+  const q=e.target.closest('input[data-k=cant]');if(q){const li=q.closest('[data-li]'),r=CO.recibos.find(x=>x.id===q.closest('[data-rec]').dataset.rec),l=r&&r.propuesta.lineas[+li.dataset.li],co=li.querySelector('[data-k=costo]');
+    if(l&&l._imp==null){l._imp=(+l.cant||0)*(+l.costoUnit||0);l._c0=+l.cant||0}const n=parseFloat(q.value.replace(',','.'));if(l&&co&&l._imp>0&&n>=l._c0*2)co.value=r2(l._imp/n);return}
+  const i=e.target.closest('input[data-k=buscar]');if(!i)return;const tr=i.closest('[data-li]');const l=search(i.value,5);
   tr.querySelector('[data-k=res]').innerHTML=l.map(p=>`<button type="button" class="chip" data-copick="${esc(p.id)}" style="margin:3px 3px 0 0">${esc(p.nombre)}</button>`).join('')});
 $('#coRevisar').addEventListener('click',async e=>{
-  const pk=e.target.closest('[data-copick]');if(pk){const card=pk.closest('[data-rec]'),tr=pk.closest('[data-li]');const r=CO.recibos.find(x=>x.id===card.dataset.rec);const l=r.propuesta.lineas[+tr.dataset.li];l.pid=pk.dataset.copick;const p=S.byId.get(l.pid);if(p&&!(+l.precioSugerido>0))l.precioSugerido=+p.precio||0;card.outerHTML=coCard(r);return}
+  const pk=e.target.closest('[data-copick]');if(pk){const card=pk.closest('[data-rec]'),tr=pk.closest('[data-li]');const r=CO.recibos.find(x=>x.id===card.dataset.rec);coLee(card,r);const l=r.propuesta.lineas[+tr.dataset.li];l.pid=pk.dataset.copick;const p=S.byId.get(l.pid);if(p&&!(+l.precioSugerido>0))l.precioSugerido=+p.precio||0;card.outerHTML=coCard(r);return}
+  const nv=e.target.closest('[data-conuevo]');if(nv){const card=nv.closest('[data-rec]');const r=CO.recibos.find(x=>x.id===card.dataset.rec);coLee(card,r);const l=r.propuesta.lineas[+nv.dataset.conuevo];
+    if(!l.nombre){toast('Escribe el nombre del producto');return}if(!(+l.precioSugerido>0)){toast('Ponle el precio de venta');return}
+    const igual=S.productos.find(p=>norm(p.nombre).trim()===norm(l.nombre).trim());if(igual){l.pid=igual.id;card.outerHTML=coCard(r);toast('Ese producto ya existe; quedó elegido');return}
+    nv.disabled=true;const id=Store.newId('productos'),now=Date.now(),c=String(l.codigo||'').replace(/\D/g,'');
+    const d={nombre:l.nombre,codigo:c.length>=12?c:'',cod6:c.length>=6?c.slice(-6):'',precio:r2(l.precioSugerido),costo:0,stock:0,minimo:l.granel?1:3,categoria:l.categoria||'',actualizado:now,creado:now,foto:'',rapido:false,suelto:false,granel:!!l.granel,proveedorId:'',caducidad:''};
+    try{await Store.set('productos/'+id,d);if(!S.byId.has(id))S.byId.set(id,{id,...d});l.pid=id;card.outerHTML=coCard(r);toast('Producto creado. La existencia se suma al cargar.')}catch(ex){nv.disabled=false;toast(errMsg(ex))}return}
   const vf=e.target.closest('[data-cofoto]');if(vf){const id=vf.dataset.cofoto,n=+vf.dataset.pags;$('#vtTitle').textContent='Foto del recibo';$('#vtBody').innerHTML='<div class="muted">Cargando…</div>';$('#vtFooter').innerHTML='<button class="btn" data-close>Cerrar</button>';open('#dlgVenta');
     try{const imgs=[];for(let i=1;i<=n;i++){const d=await Store.db.doc(`recibos_fotos/${id}_${i}`).get();if(d.exists)imgs.push(d.data().foto)}$('#vtBody').innerHTML=imgs.map(f=>`<img src="${f}" alt="Recibo" style="width:100%;border-radius:10px;margin-bottom:8px">`).join('')||'<div class="muted">La foto ya solo está en el NAS.</div>'}catch(ex){$('#vtBody').innerHTML='<div class="muted">No se pudo cargar la foto.</div>'}return}
   const ds=e.target.closest('[data-codesc]');if(ds){if(!await confirmBox('Descartar recibo','La propuesta no se aplicará al inventario. La foto se queda en el NAS.','Descartar'))return;try{await Store.update('recibos/'+ds.dataset.codesc,{estado:'descartada',revisadoPor:S.uid,revisadoTs:Date.now()});toast('Descartado')}catch(ex){toast(errMsg(ex))}return}
   const ap=e.target.closest('[data-coapl]');if(!ap)return;const card=ap.closest('[data-rec]');const r=CO.recibos.find(x=>x.id===card.dataset.rec);if(!r)return;
   const rows=[...card.querySelectorAll('[data-li]')].map(tr=>{const l=r.propuesta.lineas[+tr.dataset.li];const v=k=>{const i=tr.querySelector(`[data-k=${k}]`);return i?parseFloat(String(i.value).replace(',','.')):NaN};
     return{l,ok:tr.querySelector('[data-k=ok]').checked&&!!l.pid,cant:r3(v('cant')),costo:r2(v('costo')),precio:r2(v('precio'))}}).filter(x=>x.ok&&x.cant>0);
-  if(!rows.length){toast('No hay líneas marcadas para aplicar');return}
+  if(!rows.length){toast('No hay líneas marcadas para cargar');return}
+  coLee(card,r);const faltan=r.propuesta.lineas.filter((l,i)=>!rows.some(x=>x.l===l)&&!(l.pid&&+l.cant===0));
+  const ya=await coYaContado(r,rows);const yaTxt=rows.filter(x=>ya.has(x.l.pid)).map(x=>`${S.byId.get(x.l.pid)?.nombre} (${ya.get(x.l.pid)})`).join(', ');
   const cambiosPrecio=rows.filter(x=>{const p=S.byId.get(x.l.pid);return p&&x.precio>0&&Math.abs(x.precio-(+p.precio||0))>0.009}).length;
-  if(!await confirmBox('Aplicar entrada',`Se sumarán ${rows.length} producto${rows.length===1?'':'s'} al inventario${can('costos')?', se actualizarán sus costos':''}${cambiosPrecio?` y cambiará el precio de ${cambiosPrecio}`:''}.`,'Aplicar'))return;
+  if(!await confirmBox('Cargar entrada',`Se sumarán ${rows.length} producto${rows.length===1?'':'s'} al inventario${can('costos')?', se actualizarán sus costos':''}${cambiosPrecio?` y cambiará el precio de ${cambiosPrecio}`:''}.${yaTxt?` Ya se habían contado a mano y no se suman otra vez: ${yaTxt}.`:''}${faltan.length?` Quedan ${faltan.length} por aclarar.`:''}`,'Cargar'))return;
   ap.disabled=true;const now=Date.now();const fallos=[];
   for(const x of rows){const p=S.byId.get(x.l.pid);if(!p)continue;const extra={actualizado:now};
     if(can('costos')&&x.costo>0&&Math.abs(x.costo-(+p.costo||0))>0.009){extra.costo=x.costo;regPrecio(p,x.costo,+p.costo||0,r.proveedorId||p.proveedorId,'Recibo de compra')}
     if(x.precio>0&&Math.abs(x.precio-(+p.precio||0))>0.009)extra.precio=x.precio;
     if(r.proveedorId&&!p.proveedorId)extra.proveedorId=r.proveedorId;
-    try{const res=await Store.incr('productos/'+p.id,'stock',x.cant,extra);logMov({tipo:'entrada',pid:p.id,nombre:p.nombre,cant:x.cant,antes:res?res.antes:+p.stock||0,despues:res?res.despues:r3((+p.stock||0)+x.cant),nota:'Recibo de compra'})}catch(ex){fallos.push(p.nombre)}}
-  try{await Store.update('recibos/'+r.id,{estado:'aplicada',aplicadoPor:S.uid,aplicadoTs:now,aplicado:rows.map(x=>({pid:x.l.pid,cant:x.cant,costo:x.costo,precio:x.precio}))})}catch(ex){}
-  toast(fallos.length?'Aplicado, con fallas en: '+fallos.join(', '):`Entrada aplicada: ${rows.length} productos`)});
+    const quita=Math.min(x.cant,ya.get(p.id)||0),suma=r3(x.cant-quita);if(quita)ya.set(p.id,r3(ya.get(p.id)-quita));
+    try{const res=await Store.incr('productos/'+p.id,'stock',suma,extra);if(suma)logMov({tipo:'entrada',pid:p.id,nombre:p.nombre,cant:suma,antes:res?res.antes:+p.stock||0,despues:res?res.despues:r3((+p.stock||0)+suma),nota:'Recibo de compra'})}catch(ex){fallos.push(p.nombre)}}
+  const hechas=[...(r.aplicadoParcial||[]),...rows.map(x=>({pid:x.l.pid,cant:x.cant,costo:x.costo||0,precio:x.precio||0,texto:x.l.texto||'',codigo:x.l.codigo||'',ticketCant:+x.l.ticketCant||0}))];
+  const limpia=l=>{const o={...l};delete o._ok;delete o._imp;delete o._c0;return o};
+  try{await Store.update('recibos/'+r.id,faltan.length?{aplicadoParcial:hechas,propuestaTs:now,propuesta:{...r.propuesta,resumen:`Ya se cargó lo demás. Quedan ${faltan.length} por aclarar.`,lineas:faltan.map(limpia)}}
+    :{estado:'aplicada',aplicadoPor:S.uid,aplicadoTs:now,aplicado:hechas,propuesta:{...r.propuesta,lineas:r.propuesta.lineas.map(limpia)}})}catch(ex){toast('Se sumó, pero no se pudo marcar el recibo: '+errMsg(ex));return}
+  toast(fallos.length?'Cargado, con fallas en: '+fallos.join(', '):`Entrada cargada: ${rows.length} productos`)});
 $('#coCam').onclick=()=>{try{CajaNative.photoDoc()}catch(e){toast('No se pudo abrir la cámara')}};
 
 /* ---------- Monitoreo de artículos: precios de Walmart y Bodega Aurrera que se revisan cada mañana ---------- */
@@ -2077,6 +2108,7 @@ $('#prodForm').addEventListener('submit',async e=>{
   const nombre=$('#pNombre').value.trim(),codigo=$('#pCodigo').value.trim(),precio=r2($('#pPrecio').value);
   if(!nombre)return err('Escribe el nombre.');if(!(precio>=0))return err('Escribe un precio válido.');
   const dup=codigo&&S.byCode.get(codigo);if(dup&&(!editing||dup.id!==editing.id))return err(`Ese código ya es de "${dup.nombre}".`);
+  const rec6=!editing&&codigo&&porCod6(codigo);if(rec6){ligaSolo(rec6,codigo);return err(`Este producto ya se dio de alta con el recibo como "${rec6.nombre}" (hay ${+rec6.stock||0}). Le puse el código; no hace falta crearlo otra vez.`)}
   const granel=$('#pGranel').checked;const stock=granel?r3(parseFloat($('#pStock').value)||0):(parseInt($('#pStock').value,10)||0);const now=Date.now();
   const data={nombre,codigo,precio,costo:r2($('#pCosto').value),stock,minimo:granel?r3(parseFloat($('#pMin').value)||0):(parseInt($('#pMin').value,10)||0),categoria:$('#pCat').value.trim(),actualizado:now,foto:prodFoto||'',rapido:$('#pRapido').checked,suelto:$('#pSuelto').checked&&!granel,granel,
     proveedorId:$('#pProv').value||'',caducidad:$('#pCad').value||''};
