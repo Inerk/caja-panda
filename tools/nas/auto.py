@@ -21,8 +21,9 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 CARGAS = os.path.join(AQUI, "cargas")
 UID = "claude-nas"
 NOTA = "Recibo de compra"
-MARGEN = {"Coca": .20, "Aga": .25, "Cigarros": .15, "Bimbo": .22, "Marinela": .22, "Barcel": .25, "Sabritas": .25, "Gamesa": .25,
-          "Lala": .20, "León": .20, "Danone": .22, "Limpieza": .35, "Jabones": .35, "Higiene": .35, "Dulces": .40, "Pastillas": .50}
+# Tony (24/12/2026): precios bajos. Ganancia sobre costo por categoría; lo que no aparece usa BASE.
+BASE = .23
+MARGEN = {"Coca": .19, "Aga": .20, "Cigarros": .15, "Bimbo": .20, "Marinela": .20, "Lala": .18, "León": .18, "Danone": .20}
 
 r2 = lambda x: round(float(x) + 1e-9, 2)
 r3 = lambda x: round(float(x) + 1e-9, 3)
@@ -70,10 +71,10 @@ class Catalogo:
             if c > 0 and v > c:
                 m.setdefault(p.get("categoria") or "", []).append(v / c - 1)
         self.cats = {p.get("categoria") for p in self.P.values() if p.get("categoria")}
-        self.margen = {k: MARGEN.get(k) or (min(.45, max(.2, statistics.median(v))) if len(v) >= 3 else .30) for k, v in m.items()}
+        self.margen = {k: MARGEN.get(k, BASE) for k in m}
 
     def m(self, cat):
-        return self.margen.get(cat or "", MARGEN.get(cat, .30))
+        return self.margen.get(cat or "", MARGEN.get(cat, BASE))
 
     def candidatos(self, texto, n=4):
         l = sorted(((parecido(texto, p.get("nombre")), p) for p in self.P.values()), key=lambda x: -x[0])[:n]
@@ -119,7 +120,7 @@ def precio_nuevo(cat, p, costo):
     meta = cat.m(p.get("categoria"))
     if act <= 0:
         return redondear(costo * (1 + meta)), "no tenía precio"
-    mk, piso = act / costo - 1, min(meta, .18) * .85
+    mk, piso = act / costo - 1, min(meta, .18) * .6
     prev = act / ant - 1 if 0 < ant < act else None
     if prev is not None and costo > ant * 1.01 and mk < prev * .85:
         quiere = redondear(costo * (1 + min(prev, .5)))
@@ -231,7 +232,7 @@ def planear(rid, lec):
                 if x["categoria"] not in cat.cats:
                     x["categoria"] = "Abarrotes"
                 s = x["sug"]
-                x["precio"] = s if x["costo"] * 1.15 <= s <= x["costo"] * 1.7 else redondear(x["costo"] * (1 + cat.m(x["categoria"])))
+                x["precio"] = s if x["costo"] * 1.12 <= s <= x["costo"] * 1.27 else redondear(x["costo"] * (1 + cat.m(x["categoria"])))
                 x.update(accion="alta", porque="producto nuevo"); continue
             p = cat.P[pid]
             x.update(pid=pid, nombre=p["nombre"], por=por)
